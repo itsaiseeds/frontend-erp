@@ -24,12 +24,16 @@ class ClientsRepository {
     required ClientsQuery query,
     required Map<String, List<String>> rangeParamsByKey,
     int? salesPersonId,
+    bool all = false,
   }) async {
     final Map<String, dynamic> params = query.toQueryParameters(
       page: page,
       pageSize: pageSize,
       rangeParamsByKey: rangeParamsByKey,
     );
+    if (all) {
+      params['all'] = true;
+    }
     if (salesPersonId != null) {
       params[ClientsEndpoints.SALES_PERSON_ID_PARAM] = salesPersonId;
     }

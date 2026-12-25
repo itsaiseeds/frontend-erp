@@ -61,6 +61,7 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
         }),
         rangeParamsByKey: const {},
         salesPersonId: state.bookingFor?.id,
+        all: true,
       );
 
       emit(
@@ -144,12 +145,11 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
         (item) => item.isPrimary,
       );
 
-      // Private dispatch is always offered, first and selected: booking
-      // without an agency is the default assumption the backend makes.
-      final List<TransportAgency> options = [
-        TransportAgency.PRIVATE_DISPATCH,
-        ...agencies,
-      ];
+      final List<TransportAgency> options = _buildAgencyOptions(
+        agencies,
+        deliveryPlaces: state.deliveryPlaces,
+        selectedPlace: state.deliveryPlace,
+      );
 
       emit(
         state.copyWith(
@@ -158,7 +158,7 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
           isLoadingLinks: false,
           address: address,
           clearAddress: address == null,
-          agency: TransportAgency.PRIVATE_DISPATCH,
+          agency: _defaultAgency(options, selectedPlace: state.deliveryPlace),
         ),
       );
     } on ApiException catch (e) {
@@ -191,6 +191,11 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
   Future<void> setDeliversElsewhere(bool value) async {
     if (state.deliversElsewhere == value) return;
 
+    final List<TransportAgency> options = _buildAgencyOptions(
+      state.agencies,
+      deliveryPlaces: state.deliveryPlaces,
+      selectedPlace: null,
+    );
     emit(
       state.copyWith(
         deliversElsewhere: value,
@@ -199,6 +204,8 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
         newDeliveryPlace: const NewDeliveryPlaceDraft(),
         clearDeliveryPlaceError: true,
         clearValidation: true,
+        agencies: options,
+        agency: _defaultAgency(options, selectedPlace: null),
       ),
     );
 
@@ -218,10 +225,17 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
         salesPersonId: state.bookingFor?.id,
       );
       if (state.client?.publicId != client.publicId) return;
+      final List<TransportAgency> options = _buildAgencyOptions(
+        state.agencies,
+        deliveryPlaces: places,
+        selectedPlace: state.deliveryPlace,
+      );
       emit(
         state.copyWith(
           deliveryPlaces: places,
           isLoadingDeliveryPlaces: false,
+          agencies: options,
+          agency: _defaultAgency(options, selectedPlace: state.deliveryPlace),
         ),
       );
     } catch (e) {
@@ -231,25 +245,43 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
     }
   }
 
-  void selectDeliveryPlace(ChildOrg place) => emit(
-    state.copyWith(
-      deliveryPlace: place,
-      isAddingNewDeliveryPlace: false,
-      clearDeliveryPlaceError: true,
-      clearValidation: true,
-    ),
-  );
+  void selectDeliveryPlace(ChildOrg place) {
+    final List<TransportAgency> options = _buildAgencyOptions(
+      state.agencies,
+      deliveryPlaces: state.deliveryPlaces,
+      selectedPlace: place,
+    );
+    emit(
+      state.copyWith(
+        deliveryPlace: place,
+        isAddingNewDeliveryPlace: false,
+        clearDeliveryPlaceError: true,
+        clearValidation: true,
+        agencies: options,
+        agency: _defaultAgency(options, selectedPlace: place),
+      ),
+    );
+  }
 
   /// Opens the inline "add a new delivery place" form instead of picking an
   /// existing one.
-  void startNewDeliveryPlace() => emit(
-    state.copyWith(
-      isAddingNewDeliveryPlace: true,
-      clearDeliveryPlace: true,
-      clearDeliveryPlaceError: true,
-      clearValidation: true,
-    ),
-  );
+  void startNewDeliveryPlace() {
+    final List<TransportAgency> options = _buildAgencyOptions(
+      state.agencies,
+      deliveryPlaces: state.deliveryPlaces,
+      selectedPlace: null,
+    );
+    emit(
+      state.copyWith(
+        isAddingNewDeliveryPlace: true,
+        clearDeliveryPlace: true,
+        clearDeliveryPlaceError: true,
+        clearValidation: true,
+        agencies: options,
+        agency: _defaultAgency(options, selectedPlace: null),
+      ),
+    );
+  }
 
   void updateNewDeliveryPlace(NewDeliveryPlaceDraft draft) =>
       emit(state.copyWith(newDeliveryPlace: draft, clearValidation: true));
@@ -257,14 +289,23 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
   /// Leaves the "add a new one" form to pick from the client's existing
   /// delivery places instead -- the other direction from
   /// [startNewDeliveryPlace], without touching [deliversElsewhere] itself.
-  void useExistingDeliveryPlace() => emit(
-    state.copyWith(
-      isAddingNewDeliveryPlace: false,
-      newDeliveryPlace: const NewDeliveryPlaceDraft(),
-      clearDeliveryPlaceError: true,
-      clearValidation: true,
-    ),
-  );
+  void useExistingDeliveryPlace() {
+    final List<TransportAgency> options = _buildAgencyOptions(
+      state.agencies,
+      deliveryPlaces: state.deliveryPlaces,
+      selectedPlace: null,
+    );
+    emit(
+      state.copyWith(
+        isAddingNewDeliveryPlace: false,
+        newDeliveryPlace: const NewDeliveryPlaceDraft(),
+        clearDeliveryPlaceError: true,
+        clearValidation: true,
+        agencies: options,
+        agency: _defaultAgency(options, selectedPlace: null),
+      ),
+    );
+  }
 
   void updateComments(String value) => emit(state.copyWith(comments: value));
 
@@ -320,11 +361,12 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
       await _productsRepository.createOrder(
         clientPublicId: client.publicId,
         clientAddressId: address.id,
-        // Zero is the private-dispatch sentinel, never a real link id, so
-        // the key is dropped and the backend books an own-vehicle dispatch.
-        clientTransportAgencyId: state.agency?.isPrivateDispatch ?? true
+        // Zero means no real agency link id (private dispatch or an unmatched
+        // child-place transport name) so the key is dropped.
+        clientTransportAgencyId:
+            (state.agency == null || state.agency!.id == 0)
             ? null
-            : state.agency?.id,
+            : state.agency!.id,
         specialComments: state.comments,
         lines: lines,
         createdBy: state.bookingFor?.id,
@@ -387,6 +429,69 @@ class CheckoutCubit extends SafeCubit<CheckoutState> {
       if (isPrimary(item)) return item;
     }
     return items.first;
+  }
+
+  static List<TransportAgency> _buildAgencyOptions(
+    List<TransportAgency> baseOptions, {
+    required List<ChildOrg> deliveryPlaces,
+    ChildOrg? selectedPlace,
+  }) {
+    final List<TransportAgency> parentAgencies = baseOptions
+        .where((agency) => agency.id != 0)
+        .toList();
+    final List<TransportAgency> options = [TransportAgency.PRIVATE_DISPATCH];
+    final Set<String> seen = {};
+    final Map<String, TransportAgency> byName = {
+      for (final TransportAgency agency in parentAgencies)
+        agency.name.trim().toLowerCase(): agency,
+    };
+
+    void addAgency(TransportAgency agency) {
+      final String name = agency.name.trim();
+      if (name.isEmpty) return;
+      final String key = name.toLowerCase();
+      if (!seen.add(key)) return;
+      options.add(
+        TransportAgency(id: agency.id, name: name, isPrimary: agency.isPrimary),
+      );
+    }
+
+    for (final TransportAgency agency in parentAgencies) {
+      addAgency(agency);
+    }
+
+    for (final ChildOrg place in deliveryPlaces) {
+      final String name = place.transportName.trim();
+      if (name.isEmpty) continue;
+      final TransportAgency? match = byName[name.toLowerCase()];
+      addAgency(match ?? TransportAgency(name: name));
+    }
+
+    // Ensure selected place's transport is selectable even if not in list.
+    if (selectedPlace != null) {
+      final String name = selectedPlace.transportName.trim();
+      if (name.isNotEmpty) {
+        final TransportAgency? match = byName[name.toLowerCase()];
+        addAgency(match ?? TransportAgency(name: name));
+      }
+    }
+
+    return options;
+  }
+
+  static TransportAgency _defaultAgency(
+    List<TransportAgency> options, {
+    ChildOrg? selectedPlace,
+  }) {
+    if (selectedPlace != null) {
+      final String wanted = selectedPlace.transportName.trim().toLowerCase();
+      if (wanted.isNotEmpty) {
+        for (final TransportAgency option in options) {
+          if (option.name.trim().toLowerCase() == wanted) return option;
+        }
+      }
+    }
+    return TransportAgency.PRIVATE_DISPATCH;
   }
 
   void _emitFailure(String message) {
