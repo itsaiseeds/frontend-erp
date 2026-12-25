@@ -379,7 +379,12 @@ class _DeliveryStep extends StatelessWidget {
                   value: state.agency,
                   items: state.agencies,
                   itemLabel: (agency) => agency.name,
-                  isSame: (a, b) => a.id == b.id,
+                  isSame: (a, b) {
+                    if (a.isPrivateDispatch && b.isPrivateDispatch) return true;
+                    if (a.id != 0 && b.id != 0) return a.id == b.id;
+                    return a.name.trim().toLowerCase() ==
+                        b.name.trim().toLowerCase();
+                  },
                   onSelected: cubit.selectAgency,
                   // Private dispatch is always in the list, so this picker
                   // never closes for lack of a saved agency.
