@@ -33,7 +33,8 @@ class TransportAgency extends Equatable {
     name: AppStrings.CART_PRIVATE_DISPATCH,
   );
 
-  bool get isPrivateDispatch => id == 0;
+  bool get isPrivateDispatch =>
+      id == 0 && name == AppStrings.CART_PRIVATE_DISPATCH;
 
   @override
   List<Object?> get props => [id, name, isPrimary];
